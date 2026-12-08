@@ -1,164 +1,139 @@
-//! SigmaOS-kernel-diagnostics — CLI over the persistent kernel store.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! sigmaos-kdiag — kernel ring-buffer diagnostics.
 //!
-//! Commands:
-//!   kernel add <id> <name> [kind] [detail]
-//!   kernel list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
+//! Usage:
+//!   sigmaos-kdiag scan [--source dmesg|journal] [--min warning|error|critical]
+//!   sigmaos-kdiag errors [--source dmesg|journal]
 //!
-//! Store location: `--store PATH`, `$SIGMAOS_KERNEL_DIAG_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/kernel-diagnostics.db` (default `~/.local/state/...`).
+//! Backends: `dmesg` (default) or `journalctl -k`. Env SIGMAOS_DMESG /
+//! SIGMAOS_JOURNALCTL override the binaries.
 
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use kernel_diagnostics::{Event, Kernel, KernelDiagnostics};
-
-fn fail(msg: impl std::fmt::Display) -> ExitCode {
-    eprintln!("kernel-diagnostics: {msg}");
-    ExitCode::FAILURE
-}
+use kernel_diagnostics as lib;
+use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!(
-        "usage: kernel-diagnostics [--store PATH] <command>\n\
-         \n\
-         commands:\n\
-         \x20 kernel add <id> <name> [kind] [detail]\n\
-         \x20 kernel list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
-    );
+    eprintln!("usage: sigmaos-kdiag <scan|errors> [--source dmesg|journal] [--min LEVEL]");
     std::process::exit(2);
 }
 
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_KERNEL_DIAG_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/kernel-diagnostics.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/kernel-diagnostics.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("kernel-diagnostics.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
+fn fetch(source: &str) -> Result<String, String> {
+    match source {
+        "journal" => {
+            let prog = std::env::var("SIGMAOS_JOURNALCTL").unwrap_or_else(|_| "journalctl".into());
+            let out = Command::new(&prog)
+                .args(["-k", "--no-pager", "-o", "short-monotonic"])
+                .output()
+                .map_err(|e| format!("{prog}: {e}"))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "journalctl failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
             }
-        } else {
-            rest.push(a.clone());
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        }
+        _ => {
+            let prog = std::env::var("SIGMAOS_DMESG").unwrap_or_else(|_| "dmesg".into());
+            let out = Command::new(&prog)
+                .output()
+                .map_err(|e| format!("{prog}: {e}"))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "dmesg failed: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         }
     }
-    Ok((path, rest))
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+fn parse_min(s: &str) -> Option<lib::Severity> {
+    match s {
+        "debug" => Some(lib::Severity::Debug),
+        "info" => Some(lib::Severity::Info),
+        "notice" => Some(lib::Severity::Notice),
+        "warning" | "warn" => Some(lib::Severity::Warning),
+        "error" => Some(lib::Severity::Error),
+        "critical" => Some(lib::Severity::Critical),
+        "alert" => Some(lib::Severity::Alert),
+        "emergency" => Some(lib::Severity::Emergency),
+        _ => None,
+    }
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() < 2 {
         usage();
     }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
-    let mut store = match KernelDiagnostics::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
+    let cmd = args[1].as_str();
+    let mut source = "dmesg".to_string();
+    let mut min = lib::Severity::Info;
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--source" if i + 1 < args.len() => {
+                source = args[i + 1].clone();
+                i += 2;
+            }
+            "--min" if i + 1 < args.len() => {
+                min = parse_min(&args[i + 1]).unwrap_or_else(|| {
+                    eprintln!("bad --min level");
+                    usage();
+                });
+                i += 2;
+            }
+            other => {
+                eprintln!("unknown option: {other}");
+                usage();
+            }
+        }
+    }
 
-    let mut dirty = false;
+    let raw = match fetch(&source) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    };
+    let report = lib::analyze(&raw);
+
     match cmd {
-        "kernel" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_kernel(Kernel {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
+        "scan" => {
+            println!("messages: {}", report.messages.len());
+            println!("\nseverity counts:");
+            for (sev, n) in &report.by_severity {
+                if *sev >= min {
+                    println!("  {:<10} {}", sev.label(), n);
                 }
             }
-            Some("list") => {
-                for m in store.kernels() {
-                    println!("{}\t{}\t{}\t{}", m.id, m.name, m.kind, m.detail);
+            if !report.findings.is_empty() {
+                println!("\nfindings:");
+                for f in &report.findings {
+                    println!("  {:<10} x{:<5} {}", f.severity.label(), f.count, f.example);
                 }
             }
-            _ => usage(),
-        },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
+            println!("\ntop repeated:");
+            for (stem, n) in report.top_messages.iter().take(5) {
+                println!("  x{n:<5} {}", &stem[..stem.len().min(90)]);
+            }
+        }
+        "errors" => {
+            let mut shown = 0;
+            for m in &report.messages {
+                if m.severity >= lib::Severity::Warning {
+                    let ts = m
+                        .timestamp
+                        .map(|t| format!("[{t:>10.6}] "))
+                        .unwrap_or_default();
+                    println!("{}{}", ts, m.text);
+                    shown += 1;
                 }
             }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("kernels: {}", store.kernel_count());
-            println!("events: {}", store.event_count());
+            eprintln!("{shown} message(s) at warning or above");
         }
         _ => usage(),
     }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
-        }
-    }
-    ExitCode::SUCCESS
 }
