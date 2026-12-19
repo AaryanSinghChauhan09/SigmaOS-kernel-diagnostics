@@ -1,6 +1,6 @@
 ---
 name: sigmaos-kernel-diagnostics-maintenance
-description: Maintain SigmaOS-kernel-diagnostics (system): kernel diagnostics component
+description: "Maintain SigmaOS-kernel-diagnostics (system): kernel diagnostics component"
 ---
 
 # SigmaOS-kernel-diagnostics Maintenance & Parity Skill
