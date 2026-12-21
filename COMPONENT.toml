@@ -3,7 +3,7 @@ name = "SigmaOS-kernel-diagnostics"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "kernel diagnostics component"
+description = "kernel ring-buffer analysis"
 upstream = []
 
 [contract]

@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** kernel diagnostics component
+- **Description:** kernel ring-buffer analysis
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-kernel-diagnostics` · Version `0.1.0` · Kind `kernel_subsystem` · Category `Kernel`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No
