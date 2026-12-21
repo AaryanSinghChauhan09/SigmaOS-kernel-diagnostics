@@ -7,7 +7,7 @@ description = "kernel ring-buffer analysis"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-kernel-diagnostics"]
 depends_on = []
 
 [maturity]
