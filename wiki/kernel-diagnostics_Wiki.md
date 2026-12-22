@@ -4,7 +4,7 @@ kernel diagnostics component
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-kernel-diagnostics`
 - **Maturity:** Implemented
 - **Language:** rust
 
