@@ -3,7 +3,7 @@ name = "SigmaOS-kernel-diagnostics"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS kernel-diagnostics component - kernel_subsystem"
+description = "kernel ring-buffer analysis"
 
 [lib]
 name = "kernel_diagnostics"
