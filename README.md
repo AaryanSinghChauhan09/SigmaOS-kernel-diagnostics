@@ -1,6 +1,6 @@
 # SigmaOS-kernel-diagnostics
 
-- **Description:** kernel diagnostics component
+- **Description:** kernel ring-buffer analysis
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~468 non-empty LOC
 - **Tests:** `tests/` present
